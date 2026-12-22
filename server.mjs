@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { quoteBundle, normalizeRecipient } from './order-pricing.mjs';
+import { reviewEntry } from './order-review.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 mkdirSync(join(root, 'data'), { recursive: true });
@@ -32,6 +33,10 @@ db.exec(`
   INSERT OR IGNORE INTO workspace_settings VALUES (1, '{}');
   CREATE TABLE IF NOT EXISTS order_reviews (
     order_id TEXT PRIMARY KEY, review_status TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS order_review_events (
+    id TEXT PRIMARY KEY, order_id TEXT NOT NULL, review_status TEXT NOT NULL,
+    note TEXT NOT NULL, created_at TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS order_pricing (
     order_id TEXT PRIMARY KEY, subtotal_pesewas INTEGER NOT NULL,
@@ -91,6 +96,7 @@ const server = createServer(async (req, res) => {
       `).all();
       return json(res, 200, {
         orders,
+        reviewEvents: db.prepare('SELECT * FROM order_review_events ORDER BY created_at DESC LIMIT 500').all(),
         tickets: db.prepare('SELECT * FROM support_requests ORDER BY created_at DESC').all(),
         settings: JSON.parse(db.prepare('SELECT value FROM workspace_settings WHERE id = 1').get().value)
       });
@@ -122,10 +128,17 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && path === '/api/order-review') {
       const body = await readBody(req), id = String(body.id || ''), status = String(body.status || '');
-      if (!['new', 'reviewing', 'resolved'].includes(status) || !db.prepare('SELECT id FROM orders WHERE id = ?').get(id)) {
-        return json(res, 400, { error: 'Order or review status not found.' });
-      }
-      db.prepare('INSERT OR REPLACE INTO order_reviews VALUES (?, ?)').run(id, status);
+      if (!db.prepare('SELECT id FROM orders WHERE id = ?').get(id)) return json(res, 400, { error: 'Order not found.' });
+      let entry;
+      try { entry = reviewEntry(status, body.note); }
+      catch (error) { return json(res, 400, { error: error.message }); }
+      db.exec('BEGIN');
+      try {
+        db.prepare('INSERT OR REPLACE INTO order_reviews VALUES (?, ?)').run(id, entry.status);
+        db.prepare('INSERT INTO order_review_events VALUES (?, ?, ?, ?, ?)')
+          .run('REV-'+randomUUID(), id, entry.status, entry.note, new Date().toISOString());
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
       return json(res, 200, { ok: true });
     }
     if (req.method === 'POST' && path === '/api/promotion') {

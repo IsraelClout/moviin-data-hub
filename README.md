@@ -28,6 +28,8 @@ The local server persists bundles and pending orders in `data/moviin.sqlite`. Op
 
 The Admin desk contains the calculator, promotion settings, WhatsApp contact and report export. With the Node backend running, pending orders, prices, promotions, support requests, supplier cost estimates, WhatsApp contact and order review status are stored in SQLite. Reports use the server workspace records. Customer order history remains on the current browser.
 
+The order review queue supports reference and network search, review-status filtering, notes and recent review history. CSV reports include the review status. Review decisions do not change payment or delivery status.
+
 Restart the Node server after changing server.mjs to load the latest version. The admin workspace is a local development tool and has no account access controls. Order review status is separate from payment or delivery status.
 
 ## Integration status

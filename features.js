@@ -1,5 +1,23 @@
 // Local workspace features. Sales figures are based on recorded order statuses.
 let bundleQuery='', bundleMax='';
+let reviewFilter='all', reviewSearch='';
+function reviewQueue(){
+  const orders=adminOrders();
+  return '<div class="panel"><div class="sectionhead"><div><h3>Order review queue</h3><p class="sub">Review decisions and notes are separate from payment and delivery.</p></div></div>'+
+    '<div class="filters"><label class="field">Review status<select id="reviewFilter">'+['all','new','reviewing','resolved'].map(s=>'<option '+(reviewFilter===s?'selected':'')+'>'+s+'</option>').join('')+'</select></label>'+
+    '<label class="field">Find order<input id="reviewSearch" placeholder="Reference or network" value="'+esc(reviewSearch)+'"></label></div><p class="sub" id="reviewCount"></p>'+
+    orders.map((o,i)=>'<div class="row reviewRow" data-review-index="'+i+'"><div><strong>'+esc(o.network)+' · '+o.size+' GB</strong><div class="sub">'+esc(o.id)+' · '+money(o.amount)+'</div><small>'+esc(o.status)+'</small></div><div><span class="badge">'+esc(o.review||'new')+'</span><br><button class="textlink" data-admin-track="'+i+'">Track</button> <button class="textlink" data-status="'+i+'">Review</button></div></div>').join('')+'</div>';
+}
+function openReview(order){
+  const events=workspaceReviews.filter(e=>e.order_id===order.id);
+  modal('Order review','<p class="sub">'+esc(order.id)+'</p><form id="reviewForm"><label class="field">Review status<select name="status">'+['new','reviewing','resolved'].map(v=>'<option '+(order.review===v?'selected':'')+'>'+v+'</option>').join('')+'</select></label><label class="field">Review note<textarea name="note" maxlength="1000" rows="3" placeholder="Add context for the next review"></textarea></label><button class="btn primary wide">Save review</button></form><h4>Recent review history</h4>'+
+    (events.length?events.map(e=>'<div class="row"><div><strong>'+esc(e.review_status)+'</strong><div class="sub">'+esc(e.note)+'</div><small>'+esc(new Date(e.created_at).toLocaleString())+'</small></div></div>').join(''):'<p class="sub">No review changes recorded.</p>'));
+  document.querySelector('#reviewForm').onsubmit=async e=>{
+    e.preventDefault();const f=new FormData(e.target);
+    try{await postJson('/api/order-review',{id:order.id,status:f.get('status'),note:f.get('note')});await loadWorkspace();closeModal();render();toast('Review saved')}
+    catch(error){toast(error.message)}
+  };
+}
 function featureSettings(){
   data.settings ??= { whatsapp:'', promoCode:'MOVIIN5', discount:5, promoActive:true, costs:{} };
   data.settings.costs ??= {};
@@ -60,11 +78,25 @@ function exportReport(period){
     return !Number.isNaN(date.getTime()) && date.getFullYear()===now.getFullYear() && date.getMonth()===now.getMonth() && (period==='month'||date.getDate()===now.getDate());
   });
   const csvCell=v=>'"'+String(v??'').replaceAll('"','""')+'"';
-  const csv=[['Reference','Network','GB','Subtotal GHS','Discount GHS','Promotion','Amount GHS','Status','Date'],...rows.map(o=>[o.id,o.network,o.size,o.subtotal??o.amount,o.discount??0,o.promoCode||'',o.amount,o.status,o.date])].map(r=>r.map(csvCell).join(',')).join('\r\n');
+  const csv=[['Reference','Network','GB','Subtotal GHS','Discount GHS','Promotion','Amount GHS','Order status','Review status','Date'],...rows.map(o=>[o.id,o.network,o.size,o.subtotal??o.amount,o.discount??0,o.promoCode||'',o.amount,o.status,o.review||'',o.date])].map(r=>r.map(csvCell).join(',')).join('\r\n');
   downloadFile('moviin-report-'+period+'.csv',csv,'text/csv');
 }
 function bindFeatures(){
   const s=featureSettings();
+  const rf=document.querySelector('#reviewFilter'), rs=document.querySelector('#reviewSearch');
+  if(rf&&rs){
+    const filter=()=>{
+      reviewFilter=rf.value;reviewSearch=rs.value;let count=0;
+      document.querySelectorAll('[data-review-index]').forEach(row=>{
+        const o=adminOrders()[Number(row.dataset.reviewIndex)];
+        const match=(reviewFilter==='all'||(o.review||'new')===reviewFilter)&&
+          (o.id+' '+o.network).toLowerCase().includes(reviewSearch.trim().toLowerCase());
+        row.hidden=!match;if(match)count++;
+      });
+      document.querySelector('#reviewCount').textContent=count+' orders shown';
+    };
+    rf.onchange=filter;rs.oninput=filter;filter();
+  }
   const refresh=document.querySelector('#refreshWorkspace');
   if(refresh)refresh.onclick=async()=>{
     try{await loadWorkspace();render();toast('Workspace refreshed')}catch(error){toast(error.message)}
